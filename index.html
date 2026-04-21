@@ -1,0 +1,252 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Audio Visualizer</title>
+  <style>
+    * {
+      box-sizing: border-box;
+      margin: 0;
+      padding: 0;
+    }
+
+    body {
+      background: #0f0f0f;
+      color: #fff;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      min-height: 100vh;
+      gap: 32px;
+      padding: 24px;
+    }
+
+    h1 {
+      font-size: 1.2rem;
+      font-weight: 400;
+      letter-spacing: 0.1em;
+      color: #888;
+      text-transform: uppercase;
+    }
+
+    #drop-zone {
+      width: 100%;
+      max-width: 700px;
+      border: 2px dashed #333;
+      border-radius: 16px;
+      padding: 48px 24px;
+      text-align: center;
+      cursor: pointer;
+      transition: border-color 0.2s, background 0.2s;
+    }
+
+    #drop-zone:hover,
+    #drop-zone.dragover {
+      border-color: #fff;
+      background: #1a1a1a;
+    }
+
+    #drop-zone p {
+      color: #555;
+      font-size: 0.95rem;
+      margin-bottom: 16px;
+    }
+
+    #drop-zone button {
+      background: #fff;
+      color: #000;
+      border: none;
+      border-radius: 8px;
+      padding: 10px 24px;
+      font-size: 0.9rem;
+      cursor: pointer;
+      font-weight: 600;
+      transition: opacity 0.2s;
+    }
+
+    #drop-zone button:hover {
+      opacity: 0.8;
+    }
+
+    #file-input {
+      display: none;
+    }
+
+    #canvas-wrapper {
+      width: 100%;
+      max-width: 900px;
+      display: none;
+    }
+
+    #filename {
+      font-size: 0.85rem;
+      color: #555;
+      margin-bottom: 12px;
+      text-align: center;
+    }
+
+    canvas {
+      width: 100%;
+      height: 200px;
+      display: block;
+      border-radius: 12px;
+      background: #111;
+    }
+
+    #status {
+      font-size: 0.85rem;
+      color: #555;
+    }
+  </style>
+</head>
+<body>
+
+  <h1>Audio Visualizer</h1>
+
+  <div id="drop-zone">
+    <p>Drop an audio file here, or click to choose one</p>
+    <button onclick="document.getElementById('file-input').click()">Choose File</button>
+    <input type="file" id="file-input" accept="audio/*,video/mp4,video/quicktime,video/webm" />
+  </div>
+
+  <div id="canvas-wrapper">
+    <div id="filename"></div>
+    <canvas id="waveform"></canvas>
+  </div>
+
+  <div id="status"></div>
+
+  <script>
+    const dropZone = document.getElementById('drop-zone');
+    const fileInput = document.getElementById('file-input');
+    const canvasWrapper = document.getElementById('canvas-wrapper');
+    const canvas = document.getElementById('waveform');
+    const filenameEl = document.getElementById('filename');
+    const statusEl = document.getElementById('status');
+    const ctx = canvas.getContext('2d');
+
+    // Handle drag and drop
+    dropZone.addEventListener('dragover', (e) => {
+      e.preventDefault();
+      dropZone.classList.add('dragover');
+    });
+
+    dropZone.addEventListener('dragleave', () => {
+      dropZone.classList.remove('dragover');
+    });
+
+    dropZone.addEventListener('drop', (e) => {
+      e.preventDefault();
+      dropZone.classList.remove('dragover');
+      const file = e.dataTransfer.files[0];
+      if (file) processFile(file);
+    });
+
+    // Handle file picker
+    fileInput.addEventListener('change', () => {
+      const file = fileInput.files[0];
+      if (file) processFile(file);
+    });
+
+    function processFile(file) {
+      statusEl.textContent = 'Reading audio...';
+      filenameEl.textContent = file.name;
+
+      const reader = new FileReader();
+      reader.onload = (e) => decodeAndDraw(e.target.result, file.name);
+      reader.readAsArrayBuffer(file);
+    }
+
+    function decodeAndDraw(arrayBuffer, name) {
+      // AudioContext is the browser's engine for working with audio data
+      const audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+
+      audioCtx.decodeAudioData(arrayBuffer, (audioBuffer) => {
+        statusEl.textContent = '';
+        canvasWrapper.style.display = 'block';
+        drawWaveform(audioBuffer);
+      }, () => {
+        statusEl.textContent = 'Could not read this file. Try an MP3, WAV, AAC, or MP4.';
+      });
+    }
+
+    function drawWaveform(audioBuffer) {
+      // Get the raw audio samples from the first channel (left/mono)
+      // Each sample is a number from -1 to 1 representing air pressure at that moment
+      const rawData = audioBuffer.getChannelData(0);
+
+      // Size the canvas to match its display size for sharp rendering
+      const width = canvas.clientWidth * window.devicePixelRatio;
+      const height = canvas.clientHeight * window.devicePixelRatio;
+      canvas.width = width;
+      canvas.height = height;
+
+      // How many audio samples to average together per pixel column
+      const samplesPerPixel = Math.floor(rawData.length / width);
+
+      ctx.clearRect(0, 0, width, height);
+
+      const midY = height / 2;
+      const amplitude = midY * 0.85; // how tall the wave can get (85% of half height)
+
+      ctx.beginPath();
+      ctx.strokeStyle = '#ffffff';
+      ctx.lineWidth = 1.5 * window.devicePixelRatio;
+      ctx.lineJoin = 'round';
+
+      for (let x = 0; x < width; x++) {
+        // For each pixel column, find the peak value among all samples in that slice
+        const start = x * samplesPerPixel;
+        const end = start + samplesPerPixel;
+
+        let peak = 0;
+        for (let i = start; i < end && i < rawData.length; i++) {
+          const abs = Math.abs(rawData[i]);
+          if (abs > peak) peak = abs;
+        }
+
+        // Convert the peak (0 to 1) to a y position on the canvas
+        const y = midY - peak * amplitude;
+
+        if (x === 0) {
+          ctx.moveTo(x, y);
+        } else {
+          ctx.lineTo(x, y);
+        }
+      }
+
+      // Mirror the top line to the bottom to create the classic waveform shape
+      for (let x = width - 1; x >= 0; x--) {
+        const start = x * samplesPerPixel;
+        const end = start + samplesPerPixel;
+
+        let peak = 0;
+        for (let i = start; i < end && i < rawData.length; i++) {
+          const abs = Math.abs(rawData[i]);
+          if (abs > peak) peak = abs;
+        }
+
+        const y = midY + peak * amplitude;
+        ctx.lineTo(x, y);
+      }
+
+      ctx.closePath();
+      ctx.fillStyle = 'rgba(255, 255, 255, 0.15)';
+      ctx.fill();
+      ctx.stroke();
+
+      // Draw the center line
+      ctx.beginPath();
+      ctx.strokeStyle = 'rgba(255,255,255,0.1)';
+      ctx.lineWidth = 1;
+      ctx.moveTo(0, midY);
+      ctx.lineTo(width, midY);
+      ctx.stroke();
+    }
+  </script>
+
+</body>
+</html>
